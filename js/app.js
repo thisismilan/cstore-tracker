@@ -6,6 +6,8 @@ const SUPABASE_KEY = "sb_publishable_qrYg2_WD_PL-3kMk_EOyGw_kITVMCxg";
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const TABLE_NAME = "daily_reports";
 let currentEditingId = null;
+let formDirty = false;
+let pendingTabAfterSave = null;
 let cameFromManager = false;
 let currentReports = [];
 let inventoryCounts = [];
@@ -245,16 +247,9 @@ function loadEntryForEdit(report) {
   
   // Set edit mode
   currentEditingId = report.id;
+  formDirty = false;
   // Show existing entry dot
   document.getElementById("existingEntryDot").classList.remove("hidden");
-  const editIndicator = document.getElementById("editModeIndicator");
-  editIndicator.classList.remove("hidden");
-  editIndicator.innerHTML = `
-    <div class="flex items-center gap-2">
-      <span class="w-2 h-2 bg-amber-500 rounded-full animate-pulse"></span>
-      <span class="text-amber-700 font-medium">Editing entry for ${report.date} — changes will update the existing record</span>
-    </div>
-  `;
   
   // Populate purchase rows
   const purchases = report.inventory_purchases || [];
@@ -286,8 +281,7 @@ function loadEntryForEdit(report) {
 function clearEditState() {
   currentEditingId = null;
   cameFromManager = false;
-  const editIndicator = document.getElementById("editModeIndicator");
-  editIndicator.classList.add("hidden");
+  formDirty = false;
   document.getElementById("backToDashboardBtn").classList.add("hidden");
   document.getElementById("existingEntryDot").classList.add("hidden");
   // Clear all form fields
@@ -432,6 +426,9 @@ function createPurchaseRow(vendorName = "") {
   
   row.querySelector(".amount-input").addEventListener("input", recalcPurchases);
   row.querySelector(".remove-row-btn").addEventListener("click", () => {
+    const rowAmount = row.querySelector(".amount-input");
+    const rowVendor = row.querySelector(".vendor-select");
+    if (parseFloat(rowAmount.value) || (rowVendor && rowVendor.value)) formDirty = true;
     row.remove();
     renumberPurchaseRows();
     recalcPurchases();
@@ -567,8 +564,15 @@ createPurchaseRow(); // default purchase row 2
 /* =========================================================
    EMPLOYEE FORM SUBMISSION
    ========================================================= */
+/* ---- Track unsaved edits in the daily report form ---- */
+document.getElementById("dailyReportForm").addEventListener("input", () => { formDirty = true; });
+document.getElementById("dailyReportForm").addEventListener("change", () => { formDirty = true; });
+
+
 document.getElementById("dailyReportForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const navTarget = pendingTabAfterSave;
+  pendingTabAfterSave = null;
 
   const session = JSON.parse(sessionStorage.getItem("cstore_user") || "{}");
 
@@ -716,10 +720,11 @@ document.getElementById("dailyReportForm").addEventListener("submit", async (e) 
     recalcSales();
     recalcPurchases();
     // Reload entry for this date in case it was just created
-    checkAndLoadEntryForDate(document.getElementById("reportDate").value);
+    if (!navTarget) checkAndLoadEntryForDate(document.getElementById("reportDate").value);
     // Reload reports data and refresh calendar
     await loadReportsData();
     renderEmployeeCalendar();
+    if (navTarget) returnToManagerTab(navTarget);
   }
 });
 
@@ -843,6 +848,18 @@ async function backToDashboard() {
   }
 }
 
+/* ---- Navigate from the report form back to a manager dashboard tab ---- */
+function returnToManagerTab(tabName) {
+  clearEditState();
+  vendorView.classList.add("hidden");
+  managerView.classList.remove("hidden");
+  employeeView.classList.add("hidden");
+  setManagerTab(tabName);
+  updateBackButtonVisibility();
+  loadDashboardData().catch(err => console.error("loadDashboardData failed:", err));
+}
+
+
 /* ---- Switch to employee view for a specific date (from calendar click) ---- */
 async function switchToEmployeeDate(dateStr) {
   // Clear edit state
@@ -921,7 +938,8 @@ const managerTabDescriptions = {
   vendors: ["Vendors", "Sales, purchases and profit margin for the selected date range."],
   inventory: ["Inventory", "Running inventory estimate and dated physical counts."],
   reports: ["Daily Reports", "Review, edit or delete reports in the selected date range."],
-  lottery: ["Lottery", "Lottery and lotto performance for the selected date range."]
+  lottery: ["Lottery", "Lottery and lotto performance for the selected date range."],
+  "sales-tax": ["Sales Tax", "Sales tax performance for the selected date range."]
 };
 
 function setManagerTab(tabName) {
@@ -943,8 +961,42 @@ function setManagerTab(tabName) {
   });
 }
 
+function handleManagerTabClick(tabName) {
+  const session = JSON.parse(sessionStorage.getItem("cstore_user") || "{}");
+  if (session.role !== "manager") return;
+
+  // From the vendor management view: return to the dashboard on the selected tab
+  if (!vendorView.classList.contains("hidden")) {
+    vendorView.classList.add("hidden");
+    managerView.classList.remove("hidden");
+    employeeView.classList.add("hidden");
+    setManagerTab(tabName);
+    updateBackButtonVisibility();
+    loadDashboardData().catch(err => console.error("loadDashboardData failed:", err));
+    return;
+  }
+
+  // From the daily report entry form: confirm before leaving with unsaved edits
+  if (!employeeView.classList.contains("hidden")) {
+    if (formDirty) {
+      const saveFirst = confirm("You have unsaved changes in this report.\nClick OK to save and leave, or Cancel to leave without saving.");
+      if (saveFirst) {
+        pendingTabAfterSave = tabName;
+        document.getElementById("dailyReportForm").requestSubmit();
+        return;
+      }
+      const discardChanges = confirm("Leave without saving?\nClick OK to discard your changes, or Cancel to stay on this page.");
+      if (!discardChanges) return;
+    }
+    returnToManagerTab(tabName);
+    return;
+  }
+
+  setManagerTab(tabName);
+}
+
 document.querySelectorAll("[data-manager-tab]").forEach(button => {
-  button.addEventListener("click", () => setManagerTab(button.dataset.managerTab));
+  button.addEventListener("click", () => handleManagerTabClick(button.dataset.managerTab));
 });
 
 /* Human-readable label for the selected period, e.g. "11/01/2026 – 11/03/2026" */
@@ -1030,6 +1082,9 @@ async function loadDashboardData() {
   inventoryHistoryCounts = historyCountsResult.error ? inventoryCounts : (historyCountsResult.data || []);
   inventoryCounts = inventoryHistoryCounts;
 
+  // Monthly breakdown (current calendar month + previous 3 months)
+  const monthlyBreakdownReports = await loadMonthlyBreakdownReports();
+
   // The calendar shows the month the selected period starts in; other panels
   // continue to use the complete shared date range.
   const startDate = parseISODate(start);
@@ -1045,13 +1100,15 @@ async function loadDashboardData() {
   renderVendorList("overviewVendorList");
   renderVendorMetrics(currentReports);
   renderLotteryMetrics(currentReports);
+  renderSalesTaxMetrics(currentReports, prevData, compare ? compare.label : "");
+  renderSalesTaxMonthly(monthlyBreakdownReports);
+  renderLotteryMonthly(monthlyBreakdownReports);
   renderInventoryPanel(inventoryHistoryReports, inventoryHistoryCounts, start, end);
 
   const periodLabel = getPeriodLabel(start, end);
   document.getElementById("activePeriodText").textContent = periodLabel;
   document.getElementById("tableMonthLabel").textContent = periodLabel;
   document.getElementById("vendorMonthLabel").textContent = periodLabel;
-  document.getElementById("reportsPeriodHeading").textContent = periodLabel;
 }
 
 function formatDate(dateStr) {
@@ -1237,6 +1294,125 @@ function renderLotteryMetrics(reports) {
   const avgLotterySales = validReports.length ? combinedLotterySales / validReports.length : 0;
   document.getElementById("lotteryAvgSales").textContent = `$${avgLotterySales.toFixed(2)}`;
   document.getElementById("lotteryPayoutTotal").textContent = `$${sum("lottery_payout").toFixed(2)}`;
+}
+
+function renderSalesTaxMetrics(reports, prevReports, compareLabel) {
+  const validReports = reports.filter(report => report != null);
+  const sum = field => validReports.reduce((total, report) => total + (parseFloat(report[field]) || 0), 0);
+  const totalSales = sum("total_sales");
+  const totalSalesTax = sum("sales_tax");
+  const avgDailySales = validReports.length ? totalSales / validReports.length : 0;
+  const avgDailySalesTax = validReports.length ? totalSalesTax / validReports.length : 0;
+
+  // % change compares the selected period with the comparison period
+  const lastMonthReports = (prevReports || []).filter(r => r != null);
+  const lastTotalSales = lastMonthReports.reduce((s, r) => s + (parseFloat(r.total_sales) || 0), 0);
+  const lastTotalSalesTax = lastMonthReports.reduce((s, r) => s + (parseFloat(r.sales_tax) || 0), 0);
+  const lastAvgDailySales = lastMonthReports.length ? lastTotalSales / lastMonthReports.length : 0;
+  const lastAvgDailySalesTax = lastMonthReports.length ? lastTotalSalesTax / lastMonthReports.length : 0;
+
+  const pct = (cur, prev) => {
+    if (!prev) return null;
+    return ((cur - prev) / prev) * 100;
+  };
+
+  const showChanges = {
+    salesTaxTotalSalesChange: { cur: totalSales, prev: lastTotalSales, neutral: false },
+    salesTaxAvgDailySalesChange: { cur: avgDailySales, prev: lastAvgDailySales, neutral: false },
+    salesTaxTotalSalesTaxChange: { cur: totalSalesTax, prev: lastTotalSalesTax, neutral: false },
+    salesTaxAvgDailySalesTaxChange: { cur: avgDailySalesTax, prev: lastAvgDailySalesTax, neutral: false }
+  };
+
+  Object.entries(showChanges).forEach(([id, vals]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const p = pct(vals.cur, vals.prev);
+    if (p === null) {
+      el.textContent = "";
+      el.classList.remove("text-green-600", "text-red-600");
+      return;
+    }
+    const arrow = p >= 0 ? "▲" : "▼";
+    el.textContent = ` ${arrow} ${Math.abs(p).toFixed(0)}% ${compareLabel}`;
+    el.classList.toggle("text-green-600", !vals.neutral && p >= 0);
+    el.classList.toggle("text-red-600", !vals.neutral && p < 0);
+  });
+
+  // Update stat values
+  document.getElementById("salesTaxTotalSales").textContent = "$" + totalSales.toFixed(2);
+  document.getElementById("salesTaxAvgDailySales").textContent = "$" + avgDailySales.toFixed(2);
+  document.getElementById("salesTaxTotalSalesTax").textContent = "$" + totalSalesTax.toFixed(2);
+  document.getElementById("salesTaxAvgDailySalesTax").textContent = "$" + avgDailySalesTax.toFixed(2);
+}
+
+/* =========================================================
+   MONTHLY BREAKDOWNS (current calendar month + previous 3)
+   ========================================================= */
+function getMonthlyBreakdownMonths() {
+  const now = new Date();
+  const months = [];
+  for (let i = 0; i < 4; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({
+      key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+      label: d.toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+      start: toISODate(d),
+      end: toISODate(new Date(d.getFullYear(), d.getMonth() + 1, 0))
+    });
+  }
+  return months;
+}
+
+async function loadMonthlyBreakdownReports() {
+  const months = getMonthlyBreakdownMonths();
+  const newest = months[0];
+  const oldest = months[months.length - 1];
+  const { data, error } = await supabaseClient
+    .from(TABLE_NAME)
+    .select("date, sales_tax, lottery_actual, lotto_actual, lottery_payout")
+    .gte("date", oldest.start)
+    .lte("date", newest.end)
+    .order("date", { ascending: true });
+  if (error) {
+    console.error("Monthly breakdown load error:", error);
+    return [];
+  }
+  return data || [];
+}
+
+function sumMonthField(reports, monthKey, field) {
+  return reports.reduce((total, report) => {
+    if (!report || !report.date || report.date.slice(0, 7) !== monthKey) return total;
+    return total + (parseFloat(report[field]) || 0);
+  }, 0);
+}
+
+function renderSalesTaxMonthly(reports) {
+  const body = document.getElementById("salesTaxMonthlyBody");
+  if (!body) return;
+  body.innerHTML = getMonthlyBreakdownMonths().map(month => `
+    <tr class="border-b border-slate-100">
+      <td class="py-2 pr-4 font-medium text-slate-700">${month.label}</td>
+      <td class="py-2 pr-4">$${sumMonthField(reports, month.key, "sales_tax").toFixed(2)}</td>
+    </tr>
+  `).join("");
+}
+
+function renderLotteryMonthly(reports) {
+  const body = document.getElementById("lotteryMonthlyBody");
+  if (!body) return;
+  body.innerHTML = getMonthlyBreakdownMonths().map(month => {
+    const lotterySales = sumMonthField(reports, month.key, "lottery_actual");
+    const lottoSales = sumMonthField(reports, month.key, "lotto_actual");
+    const totalPayout = sumMonthField(reports, month.key, "lottery_payout");
+    return `<tr class="border-b border-slate-100">
+      <td class="py-2 pr-4 font-medium text-slate-700">${month.label}</td>
+      <td class="py-2 pr-4">$${lotterySales.toFixed(2)}</td>
+      <td class="py-2 pr-4">$${lottoSales.toFixed(2)}</td>
+      <td class="py-2 pr-4">$${(lotterySales + lottoSales).toFixed(2)}</td>
+      <td class="py-2 pr-4">$${totalPayout.toFixed(2)}</td>
+    </tr>`;
+  }).join("");
 }
 
 function renderInventoryPanel(reports, counts, start, end) {

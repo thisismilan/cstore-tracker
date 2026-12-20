@@ -264,6 +264,7 @@
   #managerView .manager-section-heading p { margin:.3rem 0 0; color:#64748b; font-size:.88rem; }
   #managerView .manager-period-hint { color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; border-radius:999px; padding:.35rem .7rem; font-size:.7rem; font-weight:700; white-space:nowrap; }
   #managerView .overview-summary { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  #managerView .sales-tax-summary { grid-template-columns:repeat(4,minmax(0,1fr)); }
   #managerView .analytics-summary.vendor-summary,
   #managerView .analytics-summary.inventory-summary,
   #managerView .analytics-summary.lottery-summary { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -358,7 +359,8 @@
     #managerView .overview-summary,
     #managerView .vendor-summary,
     #managerView .inventory-summary,
-    #managerView .lottery-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; }
+    #managerView .lottery-summary,
+    #managerView .sales-tax-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; }
     #managerView .calendar-grid { gap:.15rem; }
     #managerView .calendar-day { min-height:2.9rem; padding:.28rem; font-size:.62rem; }
     #managerView .calendar-day strong { font-size:.58rem; }
@@ -572,10 +574,13 @@
 
   @media (max-width: 640px) {
     #managerView .chart-box { height:13.5rem; }
-    #managerView .analytics-controls > div:first-child { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; gap:.5rem; }
-    #managerView .analytics-controls > div:first-child .period-btn { min-height:44px; padding-left:.5rem; padding-right:.5rem; }
+    #managerView .analytics-controls > div:first-child { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); width:100%; gap:0; }
+    #managerView .analytics-controls > div:first-child .period-btn { min-height:38px; padding:0 .3rem; font-size:.7rem; }
     #managerView .analytics-controls #customRange { width:100%; flex-wrap:wrap; }
     #managerView .analytics-controls #customRange > div { flex:1 1 9rem; }
-    #managerView .analytics-controls #exportExcelBtn { width:100%; }
+    #managerView .analytics-controls #exportExcelBtn { display:none; }
+    #managerView .monthly-breakdown { font-size:.68rem; }
+    #managerView .monthly-breakdown th { padding-right:.45rem; }
+    #managerView .monthly-breakdown td { padding-right:.45rem; white-space:nowrap; }
     #managerView .vendor-list-row { padding:.55rem .7rem; }
   }
